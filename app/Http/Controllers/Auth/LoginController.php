@@ -1,40 +1,4 @@
 <?php
 namespace App\Http\Controllers\Auth;
-
-use App\Http\Controllers\Controller;
-use App\Services\LoginAttemptService;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Validation\ValidationException;
-
-class LoginController
-{
-    public function show()
-    {
-        return view('auth.login');
-    }
-
-    public function login(Request $request, LoginAttemptService $attempts)
-    {
-        $data = $request->validate(['email' => ['required', 'email'], 'password' => ['required', 'string']]);
-        $ip = $request->ip();
-        if ($attempts->isBlocked($data['email'], $ip)) {
-            throw ValidationException::withMessages(['email' => 'Слишком много попыток. Повторите через 10 минут.']);
-        }
-        if (!Auth::attempt($data, $request->boolean('remember'))) {
-            $attempts->failed($data['email'], $ip);
-            throw ValidationException::withMessages(['email' => 'Неверный логин или пароль.']);
-        }
-        $attempts->passed($data['email'], $ip);
-        $request->session()->regenerate();
-        return redirect()->intended(route('admin.dashboard'));
-    }
-
-    public function logout(Request $request)
-    {
-        Auth::logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-        return redirect()->route('login');
-    }
-}
+use App\Http\Controllers\Controller; use App\Models\LoginAttempt; use Illuminate\Http\Request; use Illuminate\Support\Facades\Auth; use Illuminate\Validation\ValidationException;
+class LoginController extends Controller { public function create(){return view('auth.login');} public function store(Request $r){$d=$r->validate(['email'=>'required|email','password'=>'required|string']);$ip=$r->ip();if(LoginAttempt::where('login',$d['email'])->where('ip_address',$ip)->where('failed_at','>=',now()->subMinutes(10))->count()>=5)throw ValidationException::withMessages(['email'=>'Слишком много попыток. Подождите 10 минут.']);if(!Auth::attempt($d)){LoginAttempt::create(['login'=>$d['email'],'ip_address'=>$ip,'failed_at'=>now()]);throw ValidationException::withMessages(['email'=>'Неверный email или пароль.']);}$r->session()->regenerate();LoginAttempt::where('login',$d['email'])->where('ip_address',$ip)->delete();return redirect()->route('admin.dashboard');} public function destroy(Request $r){Auth::logout();$r->session()->invalidate();$r->session()->regenerateToken();return redirect()->route('login');} }

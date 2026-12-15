@@ -1,22 +1,4 @@
 <?php
-namespace App\\Http\\Controllers\\Admin;
-use App\\Enums\\AdvertStatus;
-use App\\Models\\Advert;
-use App\\Services\\AdvertModerationService;
-use Illuminate\\Http\\Request;
-use Symfony\\Component\\HttpFoundation\\StreamedResponse;
-class AdController {
- public function index(Request $request) {
-  $query=Advert::with(['user','category','photos'])->when($request->filled('status'),fn($q)=>$q->where('status',$request->string('status')))->when($request->filled('q'),fn($q)=>$q->where('title','like','%'.addcslashes($request->string('q'),'%_\\\\').'%'));
-  return view('admin.adverts.index',['adverts'=>$query->latest()->paginate(20)->withQueryString()]);
- }
- public function publish(Advert $advert, AdvertModerationService $service) { $service->changeStatus($advert,auth()->id(),AdvertStatus::Published); return back()->with('success','Объявление опубликовано.'); }
- public function reject(Request $request, Advert $advert, AdvertModerationService $service) { $data=$request->validate(['comment'=>['nullable','string','max:1000']]); $service->changeStatus($advert,auth()->id(),AdvertStatus::Declined,$data['comment']??null); return back()->with('success','Объявление отклонено.'); }
- public function export(Request $request): StreamedResponse {
-  return response()->streamDownload(function() use($request) {
-   $out=fopen('php://output','w'); fwrite($out,"ID;Заголовок;Статус;Просмотры;Дата публикации\r\n");
-   Advert::query()->orderBy('id')->lazyById(500)->each(function($ad) use($out){ fputcsv($out,[$ad->id,$ad->title,$ad->status->value,$ad->views,$ad->published_at?->timezone('Asia/Almaty')->format('d.m.Y H:i')],';','"','\\'); });
-   fclose($out);
-  },'adverts.csv',['Content-Type'=>'text/csv; charset=UTF-8']);
- }
-}
+namespace App\Http\Controllers\Admin;
+use App\Enums\AdvertStatus; use App\Http\Controllers\Controller; use App\Models\Advert; use App\Models\AdvertStatusHistory; use Illuminate\Http\Request; use Illuminate\Support\Facades\DB; use Illuminate\Validation\ValidationException;
+class AdController extends Controller { public function index(Request $r){$q=Advert::with(['user','category','photos'])->latest();if($r->filled('status'))$q->where('status',$r->input('status'));if($r->filled('search')){$s=addcslashes($r->input('search'),'%_\\');$q->where('title','like',"%{$s}%");}return view('admin.adverts.index',['adverts'=>$q->paginate(20)->withQueryString()]);} public function approve(Advert $advert){DB::transaction(function()use($advert){$a=Advert::whereKey($advert->id)->lockForUpdate()->firstOrFail();if(!$a->photos()->exists())throw ValidationException::withMessages(['advert'=>'Нельзя опубликовать без фото.']);$old=$a->status?->value;$a->update(['status'=>AdvertStatus::Published,'published_at'=>now(),'moderated_by'=>auth()->id(),'moderated_at'=>now()]);AdvertStatusHistory::create(['advert_id'=>$a->id,'user_id'=>auth()->id(),'old_status'=>$old,'new_status'=>'published','comment'=>'Опубликовано','created_at'=>now()]);});return back()->with('success','Объявление опубликовано.');} public function reject(Request $r,Advert $advert){$d=$r->validate(['comment'=>'required|string|max:1000']);DB::transaction(function()use($advert,$d){$a=Advert::whereKey($advert->id)->lockForUpdate()->firstOrFail();$old=$a->status?->value;$a->update(['status'=>AdvertStatus::Rejected,'moderated_by'=>auth()->id(),'moderated_at'=>now()]);AdvertStatusHistory::create(['advert_id'=>$a->id,'user_id'=>auth()->id(),'old_status'=>$old,'new_status'=>'rejected','comment'=>$d['comment'],'created_at'=>now()]);});return back()->with('success','Объявление отклонено.');} }
