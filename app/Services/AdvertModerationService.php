@@ -1,22 +1,4 @@
 <?php
-namespace App\\Services;
-use App\\Enums\\AdvertStatus;
-use App\\Models\\Advert;
-use Illuminate\\Support\\Facades\\DB;
-use Illuminate\\Validation\\ValidationException;
-class AdvertModerationService {
- public function changeStatus(Advert $advert, int $moderatorId, AdvertStatus $status, ?string $comment=null): Advert {
-  return DB::transaction(function() use($advert,$moderatorId,$status,$comment) {
-   $locked=Advert::query()->lockForUpdate()->findOrFail($advert->id);
-   if ($status===AdvertStatus::Published && !$locked->photos()->exists()) {
-    throw ValidationException::withMessages(['photo'=>'Нельзя опубликовать объявление без фотографии.']);
-   }
-   $from=$locked->status?->value;
-   $locked->status=$status;
-   if($status===AdvertStatus::Published) $locked->published_at=now('UTC');
-   $locked->save();
-   $locked->statusHistory()->create(['moderator_id'=>$moderatorId,'from_status'=>$from,'to_status'=>$status->value,'comment'=>$comment]);
-   return $locked;
-  });
- }
-}
+namespace App\Services;
+use App\Enums\AdvertStatus; use App\Models\Advert; use App\Models\AdvertStatusHistory; use App\Models\User; use Illuminate\Support\Facades\DB; use Illuminate\Validation\ValidationException;
+class AdvertModerationService { public function publish(Advert $advert,User $moderator):void {DB::transaction(function()use($advert,$moderator){$a=Advert::whereKey($advert->id)->lockForUpdate()->firstOrFail();if(!$a->photos()->exists())throw ValidationException::withMessages(['advert'=>'Нельзя опубликовать без фотографии.']);$old=$a->status?->value;$a->update(['status'=>AdvertStatus::Published,'published_at'=>now(),'moderated_by'=>$moderator->id,'moderated_at'=>now()]);AdvertStatusHistory::create(['advert_id'=>$a->id,'user_id'=>$moderator->id,'old_status'=>$old,'new_status'=>'published','comment'=>'Опубликовано','created_at'=>now()]);});} public function reject(Advert $advert,User $moderator,string $comment):void {DB::transaction(function()use($advert,$moderator,$comment){$a=Advert::whereKey($advert->id)->lockForUpdate()->firstOrFail();$old=$a->status?->value;$a->update(['status'=>AdvertStatus::Rejected,'moderated_by'=>$moderator->id,'moderated_at'=>now()]);AdvertStatusHistory::create(['advert_id'=>$a->id,'user_id'=>$moderator->id,'old_status'=>$old,'new_status'=>'rejected','comment'=>$comment,'created_at'=>now()]);});} }
